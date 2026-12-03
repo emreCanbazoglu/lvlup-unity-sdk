@@ -5,6 +5,15 @@ All notable changes to the LvlUp Unity SDK will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.19.1] - 2026-12-03
+
+### Fixed
+- **Level events replayed after an offline stretch keep their level funnel.** Events saved to disk were read back as the base event type, which dropped `LevelEvent.levelFunnel` / `levelFunnelVersion`. In It's Cannon Time (Android, 2026-11-26 to 2026-12-02), 4,003 `level_start` events reached the server without a level funnel, and 85% of them arrived an hour or more after they were tracked, compared with 5% of tagged ones. One player's four offline days, 16 launches, arrived in one burst with no funnel, which read like a context loss in the middle of a session. Saved level events are now restored as level events. Events already saved by earlier versions carry the funnel on disk, so they recover it once the game updates.
+- **Events tracked offline get the device country when they are sent.** The geo lookup needs the network too, so these events had no `countryCode`. When a batch is built, events without one now take the cached country, if the lookup has landed by then.
+
+### Added
+- EditMode coverage for restoring saved level events and filling the country at send time.
+
 ## [1.19.0] - 2026-11-26
 
 ### Fixed

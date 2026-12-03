@@ -132,15 +132,8 @@ namespace LvlUp.Services
             {
                 userId = _getUserId(),
                 sessionId = _getSessionId(),
-                events = new List<EventDataItem>(),
+                events = BuildBatchItems(events),
             };
-
-            foreach (var evt in events)
-            {
-                var eventData = evt.ToEventDataItem();
-                ApplyAbTests(eventData);
-                batchRequest.events.Add(eventData);
-            }
 
             _coroutineRunner.StartCoroutine(_httpClient.Post<object>("analytics/events/batch", batchRequest, response =>
             {
@@ -444,6 +437,46 @@ namespace LvlUp.Services
             }
         }
 
+        internal List<EventDataItem> BuildBatchItems(List<LvlUpEvent> events)
+        {
+            var items = new List<EventDataItem>(events.Count);
+
+            foreach (var evt in events)
+            {
+                // Events tracked offline carry no country: the geo lookup needs the network too.
+                // By the time they are sent the lookup has usually landed, and the device's
+                // country is the same one, so fill it in rather than ship them blank.
+                if (string.IsNullOrEmpty(evt.countryCode))
+                    _applyGeoData?.Invoke(evt);
+
+                var eventData = evt.ToEventDataItem();
+                ApplyAbTests(eventData);
+                items.Add(eventData);
+            }
+
+            return items;
+        }
+
+        /// <summary>
+        /// Rebuilds a persisted event as the type it was saved from. Events are saved with all
+        /// fields of their runtime type, but reading every one back as the base type dropped a
+        /// <see cref="LevelEvent"/>'s level funnel, so level events replayed after an offline
+        /// stretch reached the server without it.
+        /// </summary>
+        internal static LvlUpEvent DeserializePersistedEvent(string json)
+        {
+            var probe = JsonConvert.DeserializeObject<PersistedEventTypeProbe>(json);
+
+            return string.IsNullOrEmpty(probe?.levelFunnel)
+                ? JsonConvert.DeserializeObject<LvlUpEvent>(json)
+                : JsonConvert.DeserializeObject<LevelEvent>(json);
+        }
+
+        private class PersistedEventTypeProbe
+        {
+            public string levelFunnel;
+        }
+
         private void LoadPersistedEvents()
         {
             if (!_config.persistQueueToDisk)
@@ -498,7 +531,7 @@ namespace LvlUp.Services
                                 continue;
                             }
                             
-                            var evt = JsonConvert.DeserializeObject<LvlUpEvent>(json);
+                            var evt = DeserializePersistedEvent(json);
                             if (evt != null)
                             {
                                 _eventBatch.Add(evt);
