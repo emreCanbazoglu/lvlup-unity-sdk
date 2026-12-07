@@ -55,6 +55,9 @@ namespace LvlUp
         private PlaytimeTracker _playtimeTracker;
         private const string SESSION_SNAPSHOT_FILE_NAME = "lvlup_session_snapshot.json";
         
+        // Longest the first config fetch waits for the geo lookup
+        private const float GEO_WAIT_BEFORE_CONFIG_SECONDS = 2f;
+
         // Cached geo data
         private GeoData _cachedGeoData;
 
@@ -244,13 +247,20 @@ namespace LvlUp
 
         private IEnumerator InitializeAsync(Action<bool, string> onComplete = null)
         {
-            // Fetch remote configs - wait for geo if enabled, otherwise start immediately
+            // The config fetch sends the country when it is known, so give geo a short head start. Geo is
+            // a third-party lookup that can hang until its own 10s timeout, and config (with the A/B
+            // assignments in it) must not wait that long. A slower lookup finishes in the background.
             if (_config.enableGeoTracking)
             {
-                // Geo tracking enabled - start geo fetch and remote config will be fetched after
-                yield return StartCoroutine(FetchGeoLocationAsync());
+                bool isGeoFinished = false;
+                StartCoroutine(FetchGeoLocationAsync(() => isGeoFinished = true));
+
+                yield return Utils.BoundedWait.Until(
+                    () => isGeoFinished,
+                    GEO_WAIT_BEFORE_CONFIG_SECONDS,
+                    () => Time.realtimeSinceStartup);
             }
-            
+
             // Fetch remote configs and WAIT for completion before signalling init done.
             // This guarantees that once onComplete fires (and MMLvlUpManager.WaitUntilInitialized
             // returns), remote config values are actually available rather than still in-flight.
@@ -734,9 +744,9 @@ namespace LvlUp
 
         /// <summary>
         /// Fetch geographic location data asynchronously
-        /// After successful geo fetch, fetch remote configs with geo context
+        /// Invokes onFinished when the lookup ends, whether it succeeded or failed
         /// </summary>
-        private IEnumerator FetchGeoLocationAsync()
+        private IEnumerator FetchGeoLocationAsync(Action onFinished)
         {
             yield return _geoService.FetchGeoLocation(
                 onSuccess: (geoData) =>
@@ -751,6 +761,8 @@ namespace LvlUp
                         Debug.LogWarning($"[LvlUp] Failed to fetch geo location: {error}");
                 }
             );
+
+            onFinished?.Invoke();
         }
 
         /// <summary>

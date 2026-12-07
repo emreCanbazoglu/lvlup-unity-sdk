@@ -5,6 +5,17 @@ All notable changes to the LvlUp Unity SDK will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.19.2] - 2026-12-07
+
+### Fixed
+- **A slow or failed geo lookup no longer holds back remote config.** With `enableGeoTracking` on, the first config fetch was not sent until the geo lookup finished, which takes up to 10 seconds when the lookup hangs. Games that wait less than that started without config, and a new install has no cached config to fall back on. In Wasteland Survival (Android 1.1.3, SDK 1.16.1), 26 of 93 new players picked their A/B variant before config arrived, and none of the 26 had a country at that point, compared with 65 of the other 67. The config fetch now waits at most 2 seconds for geo, and a slower lookup finishes in the background.
+
+### Changed
+- When the geo lookup takes longer than 2 seconds, the first config fetch of that launch is sent without a country, so country-targeted config rules and A/B tests do not match on that fetch. Before, this happened only when the lookup failed or took longer than 10 seconds.
+
+### Added
+- EditMode coverage for the bounded wait.
+
 ## [1.19.1] - 2026-12-03
 
 ### Fixed
