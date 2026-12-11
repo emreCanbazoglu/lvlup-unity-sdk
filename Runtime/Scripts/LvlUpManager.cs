@@ -50,6 +50,9 @@ namespace LvlUp
         internal EconomyTrackingService EconomyTracking { get; private set; }
         internal LiveOpsTrackingService LiveOpsTracking { get; private set; }
         private RevenueTrackingService _revenueTrackingService;
+        private AdImpressionDirectSender _adImpressionDirectSender;
+        private float _nextAdContextRefreshTime;
+        private const float AD_CONTEXT_REFRESH_INTERVAL = 1f;
         internal AttributionTrackingService AttributionTracking { get; private set; }
         private SessionManagementService _sessionManagementService;
         private PlaytimeTracker _playtimeTracker;
@@ -158,6 +161,12 @@ namespace LvlUp
             // Initialize Remote Config Service with environment from config
             _remoteConfigService.Initialize(_httpClient, remoteConfigEnvironment, _config.enableDebugLogs, _config.logRemoteConfigResult);
             _adMonetizationService.Initialize(_revenueTrackingService.TrackResolvedAdImpression);
+
+            if (_config.sendAdImpressionsImmediately)
+            {
+                _adImpressionDirectSender = new AdImpressionDirectSender(_httpClient);
+                _adMonetizationService.SetDirectSender(_adImpressionDirectSender);
+            }
 
             // Initialize Unity IAP auto-capture if enabled and package is installed.
             // The IAP module lives in a separate assembly (LvlUp.IAP) that self-registers
@@ -342,6 +351,9 @@ namespace LvlUp
                 return;
 
             if (pauseStatus)
+                RefreshAdImpressionContext();
+
+            if (pauseStatus)
                 _playtimeTracker?.Pause();
             else
                 _playtimeTracker?.Start();
@@ -377,12 +389,23 @@ namespace LvlUp
             if (_isInitialized)
             {
                 _adMonetizationService?.DispatchPending();
+                if (Time.unscaledTime >= _nextAdContextRefreshTime)
+                    RefreshAdImpressionContext();
                 _sessionManagementService?.TickForeground();
                 AttributionTracking?.Tick();
                 _playtimeTracker?.Tick();
                 EconomyTracking?.FlushExpired();
                 _sessionManagementService?.RestartHeartbeatIfNeeded();
             }
+        }
+
+        private void RefreshAdImpressionContext()
+        {
+            if (_adImpressionDirectSender == null)
+                return;
+
+            _nextAdContextRefreshTime = Time.unscaledTime + AD_CONTEXT_REFRESH_INTERVAL;
+            _adImpressionDirectSender.SetContext(_revenueTrackingService.CaptureContext());
         }
 
         private void OnApplicationQuit()
