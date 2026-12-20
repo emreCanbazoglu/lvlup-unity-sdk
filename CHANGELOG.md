@@ -5,6 +5,14 @@ All notable changes to the LvlUp Unity SDK will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.19.4] - 2026-12-20
+
+### Fixed
+- **A session start that succeeds on retry becomes the current session.** When the first session start of a run failed, the SDK retried it but dropped the session the server returned. `Session.Current` stayed empty, no heartbeats were sent, and the session got no on-screen time or end, until the app was relaunched or returned from the background. Games that hold their own events until a session exists kept holding them. The retried session is now adopted and its heartbeat starts. Queued starts from earlier launches, or from before a newer session, are still sent but never adopted.
+
+### Added
+- EditMode coverage for retried session starts.
+
 ## [1.19.3] - 2026-12-11
 
 ### Fixed

@@ -31,6 +31,7 @@ namespace LvlUp.Services
         private List<SessionStartRequest> _pendingSessionStarts = new List<SessionStartRequest>();
         private List<SessionEndRequest> _pendingSessionEnds = new List<SessionEndRequest>();
         private bool _hasOfflineSession = false;
+        private SessionStartRequest _currentSessionStart;
         private bool _isProcessingSessionStarts = false;
         private bool _isProcessingSessionEnds = false;
 
@@ -83,6 +84,8 @@ namespace LvlUp.Services
             _onSessionStarted = onSessionStarted;
             _foregroundTracker = foregroundTracker;
         }
+
+        internal Action<SessionStartRequest, Action<ApiResponse<SessionData>>> PostSessionStartOverride;
 
         /// <summary>
         /// Initialize service - load pending sessions
@@ -144,17 +147,14 @@ namespace LvlUp.Services
 
             LvlUpEventMonitor.Report(LvlUpTrackedKind.Session, "session_start", request);
 
-            _coroutineRunner.StartCoroutine(_httpClient.Post<SessionData>("analytics/sessions", request, response =>
+            _currentSessionStart = request;
+
+            PostSessionStart(request, response =>
             {
                 if (response.success)
                 {
-                    _currentSession = response.data;
                     _hasOfflineSession = false;
-
-                    _onSessionIdChanged?.Invoke(_currentSession.sessionId);
-
-                    // Start heartbeat and send an immediate ping to reduce the first-gap window
-                    StartHeartbeat(sendImmediately: true);
+                    ActivateSession(response.data);
 
                     // Retry any pending ends from previous sessions (e.g. D0 end queued from HandleApplicationQuit)
                     RetryPendingSessions();
@@ -176,7 +176,36 @@ namespace LvlUp.Services
                 // A logical session also starts offline; retries must not duplicate its snapshot.
                 _onSessionStarted?.Invoke();
                 callback?.Invoke(response);
-            }));
+            });
+        }
+
+        private void PostSessionStart(SessionStartRequest request, Action<ApiResponse<SessionData>> callback)
+        {
+            if (PostSessionStartOverride != null)
+            {
+                PostSessionStartOverride(request, callback);
+                return;
+            }
+
+            _coroutineRunner.StartCoroutine(_httpClient.Post<SessionData>("analytics/sessions", request, callback));
+        }
+
+        private void ActivateSession(SessionData session)
+        {
+            _currentSession = session;
+            _onSessionIdChanged?.Invoke(_currentSession.sessionId);
+
+            // Start heartbeat and send an immediate ping to reduce the first-gap window
+            StartHeartbeat(sendImmediately: true);
+        }
+
+        // The queue can also hold starts from earlier launches, or from before a pause that began a newer session.
+        private void ActivateRetriedSession(SessionStartRequest request, SessionData session)
+        {
+            if (_currentSession != null || request != _currentSessionStart || string.IsNullOrEmpty(session?.sessionId))
+                return;
+
+            ActivateSession(session);
         }
 
         /// <summary>
@@ -207,6 +236,8 @@ namespace LvlUp.Services
             }
 
             LvlUpEventMonitor.Report(LvlUpTrackedKind.Session, "session_end", request);
+
+            _currentSessionStart = null;
 
             // If we have an offline session, just store the end request
             if (_hasOfflineSession && _currentSession == null)
@@ -661,22 +692,24 @@ namespace LvlUp.Services
                 bool completed = false;
                 bool success = false;
 
-                _coroutineRunner.StartCoroutine(_httpClient.Post<SessionData>("analytics/sessions", request, response =>
+                PostSessionStart(request, response =>
                 {
                     success = response.success;
                     completed = true;
 
                     if (response.success)
                     {
+                        ActivateRetriedSession(request, response.data);
+
                         if (_config.enableDebugLogs)
-                            Debug.Log($"[LvlUp] Successfully started offline session: {response.data.sessionId}");
+                            Debug.Log($"[LvlUp] Successfully started offline session: {response.data?.sessionId}");
                     }
                     else
                     {
                         if (_config.enableDebugLogs)
                             Debug.LogWarning($"[LvlUp] Still cannot start session (offline?): {response.error}");
                     }
-                }));
+                });
 
                 yield return new WaitUntil(() => completed);
 
