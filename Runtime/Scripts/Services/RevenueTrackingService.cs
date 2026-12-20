@@ -25,6 +25,10 @@ namespace LvlUp.Services
         private readonly Func<string> _getPlatform;
         private readonly Func<string> _getManufacturer;
 
+        private string _deviceId;
+        private string _appVersion;
+        private string _appBuild;
+
         // Revenue queue for offline support
         private List<RevenueData> _revenueBatch = new List<RevenueData>();
         private List<RevenueData> _inFlightBatch = null;
@@ -134,7 +138,6 @@ namespace LvlUp.Services
 
             // Populate context from current session and metadata
             PopulateRevenueContext(revenueData);
-            ApplyAbTests(revenueData);
 
             LvlUpEventMonitor.Report(LvlUpTrackedKind.Revenue, revenueData.revenueType, revenueData);
 
@@ -177,23 +180,8 @@ namespace LvlUp.Services
         internal void TrackResolvedAdImpression(string adNetworkName, string adFormat, double revenue,
             string adUnitId, string placement, string creativeId, string adImpressionId, long timestamp)
         {
-            var revenueData = new RevenueData
-            {
-                revenueType = "AD_IMPRESSION",
-                revenue = revenue,
-                currency = "USD",
-                adNetworkName = adNetworkName,
-                adFormat = adFormat,
-                adUnitId = adUnitId,
-                adPlacement = placement,
-                adCreativeId = creativeId,
-                adImpressionId = adImpressionId
-            };
-
-            if (timestamp > 0)
-                revenueData.timestamp = timestamp;
-
-            TrackRevenue(revenueData);
+            TrackRevenue(CreateAdImpression(adNetworkName, adFormat, revenue, adUnitId, placement, creativeId,
+                adImpressionId, timestamp));
         }
 
         /// <summary>
@@ -399,20 +387,50 @@ namespace LvlUp.Services
             }
         }
 
+        /// <summary>
+        /// Reads the fields every revenue item carries. Main thread only: it reads Unity's device and app info.
+        /// </summary>
+        internal RevenueContext CaptureContext()
+        {
+            if (_deviceId == null)
+            {
+                _deviceId = SystemInfo.deviceUniqueIdentifier;
+                _appVersion = Application.version;
+                _appBuild = DeviceInfo.GetAppBuild();
+            }
+
+            var geoData = _getGeoData();
+            string countryCode = _config.enableGeoTracking && geoData != null ? geoData.countryCode : null;
+
+            return new RevenueContext(_getUserId(), _getSessionId(), _getPlatform(), _deviceId, _appVersion,
+                _appBuild, countryCode, _getAbTests?.Invoke());
+        }
+
+        internal static RevenueData CreateAdImpression(string adNetworkName, string adFormat, double revenue,
+            string adUnitId, string placement, string creativeId, string adImpressionId, long timestamp)
+        {
+            var revenueData = new RevenueData
+            {
+                revenueType = "AD_IMPRESSION",
+                revenue = revenue,
+                currency = "USD",
+                adNetworkName = adNetworkName,
+                adFormat = adFormat,
+                adUnitId = adUnitId,
+                adPlacement = placement,
+                adCreativeId = creativeId,
+                adImpressionId = adImpressionId
+            };
+
+            if (timestamp > 0)
+                revenueData.timestamp = timestamp;
+
+            return revenueData;
+        }
+
         private void PopulateRevenueContext(RevenueData revenueData)
         {
-            // Apply device metadata
-            revenueData.platform = _getPlatform();
-            revenueData.deviceId = SystemInfo.deviceUniqueIdentifier;
-            revenueData.appVersion = Application.version;
-            revenueData.appBuild = DeviceInfo.GetAppBuild();
-
-            // Apply geo data if available (only countryCode)
-            var geoData = _getGeoData();
-            if (_config.enableGeoTracking && geoData != null)
-            {
-                revenueData.countryCode = geoData.countryCode;
-            }
+            CaptureContext().Apply(revenueData);
 
             // Auto-inject current level order for IAP events only (ARPU-by-level).
             // Skipped for ad impressions — impression cadence is not player-driven, so
@@ -421,18 +439,6 @@ namespace LvlUp.Services
             if (revenueData.revenueType == "IN_APP_PURCHASE" && !revenueData.currentLevelOrder.HasValue)
             {
                 revenueData.currentLevelOrder = _config.currentLevelOrder;
-            }
-        }
-
-        private void ApplyAbTests(RevenueData revenueData)
-        {
-            if (revenueData == null || revenueData.abTests != null)
-                return;
-
-            var abTests = _getAbTests?.Invoke();
-            if (abTests != null && abTests.Count > 0)
-            {
-                revenueData.abTests = abTests;
             }
         }
 

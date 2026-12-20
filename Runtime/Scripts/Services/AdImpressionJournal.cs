@@ -31,6 +31,7 @@ namespace LvlUp.Services
         private readonly object _gate = new object();
         private readonly string _path;
         private readonly List<PendingAdImpression> _pending = new List<PendingAdImpression>();
+        private readonly HashSet<PendingAdImpression> _inFlight = new HashSet<PendingAdImpression>();
 
         internal AdImpressionJournal(string path)
         {
@@ -49,12 +50,20 @@ namespace LvlUp.Services
             }
         }
 
-        internal void Append(PendingAdImpression impression)
+        /// <summary>
+        /// An impression appended as in flight is being sent directly: it stays on disk but is left out of
+        /// snapshots until it is acknowledged or released.
+        /// </summary>
+        internal void Append(PendingAdImpression impression, bool isInFlight = false)
         {
             lock (_gate)
             {
+                if (isInFlight)
+                    _inFlight.Add(impression);
+
                 if (_pending.Count >= MAX_PENDING)
                 {
+                    _inFlight.Remove(_pending[0]);
                     _pending.RemoveAt(0);
                     _pending.Add(impression);
                     RewriteFile();
@@ -78,7 +87,21 @@ namespace LvlUp.Services
         {
             lock (_gate)
             {
-                return new List<PendingAdImpression>(_pending);
+                var snapshot = new List<PendingAdImpression>(_pending.Count);
+                foreach (var impression in _pending)
+                {
+                    if (!_inFlight.Contains(impression))
+                        snapshot.Add(impression);
+                }
+                return snapshot;
+            }
+        }
+
+        internal void Release(PendingAdImpression impression)
+        {
+            lock (_gate)
+            {
+                _inFlight.Remove(impression);
             }
         }
 
@@ -91,6 +114,7 @@ namespace LvlUp.Services
             {
                 var handledSet = new HashSet<PendingAdImpression>(handled);
                 _pending.RemoveAll(handledSet.Contains);
+                _inFlight.ExceptWith(handledSet);
                 RewriteFile();
             }
         }

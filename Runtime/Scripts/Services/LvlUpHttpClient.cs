@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
+using System.Net;
 using System.Text;
 using UnityEngine;
 using UnityEngine.Networking;
@@ -85,6 +87,44 @@ namespace LvlUp.Services
 
                 var response = HandleResponse<T>(request);
                 callback?.Invoke(response);
+            }
+        }
+
+        /// <summary>
+        /// Sends a POST and blocks until the response arrives. Safe on any thread, and does not need Unity's player
+        /// loop, which is paused while a full-screen ad is showing. Returns true for a 2xx response.
+        /// </summary>
+        internal bool PostBlocking(string endpoint, string jsonBody)
+        {
+            string url = $"{_baseUrl}/{endpoint.TrimStart('/')}";
+
+            try
+            {
+                var request = (HttpWebRequest)WebRequest.Create(url);
+                request.Method = "POST";
+                request.ContentType = "application/json";
+                request.Headers["X-API-Key"] = _apiKey;
+                request.Timeout = (int)(_timeout * 1000);
+                request.ReadWriteTimeout = request.Timeout;
+
+                byte[] bodyRaw = Encoding.UTF8.GetBytes(jsonBody);
+                request.ContentLength = bodyRaw.Length;
+                using (Stream body = request.GetRequestStream())
+                    body.Write(bodyRaw, 0, bodyRaw.Length);
+
+                using (var response = (HttpWebResponse)request.GetResponse())
+                    return (int)response.StatusCode >= 200 && (int)response.StatusCode < 300;
+            }
+            catch (WebException ex)
+            {
+                if (_debugLogs)
+                    Debug.LogWarning($"[LvlUp] POST {url} failed off the main thread: {ex.Status} {ex.Message}");
+                return false;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[LvlUp] POST {url} failed off the main thread: {ex.Message}");
+                return false;
             }
         }
 

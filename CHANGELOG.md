@@ -5,6 +5,18 @@ All notable changes to the LvlUp Unity SDK will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.19.3] - 2026-12-11
+
+### Fixed
+- **Ad impressions are sent while the ad is still showing.** MAX reports full-screen ad revenue on a background thread while the ad is on screen, and Unity's player loop is paused then. 1.18.2 sent each impression at once, but the send still waited for the loop, so it started only after the ad closed. A player who left the game from the ad (the store page, the home button, or closing the app) kept the impression on the phone until the next launch, and a player who never came back lost it. In It's Cannon Time (Android 1.4.0, SDK 1.19.0, 8-9 Dec), LvlUp matched 95.1% of MAX's impressions and 88.1% of its revenue. Players who stopped playing after an ad lost 21% of those impressions, against 0.5% for players who kept playing. On a test phone, an impression from a rewarded ad reached LvlUp only after the game was opened again. An impression reported off the main thread is now sent from that thread, with a plain .NET request that does not need the player loop. It stays in the on-disk journal until the server has it, and a failed send falls back to the revenue queue with the same `adImpressionId`, so the backend drops a copy that did arrive.
+
+### Changed
+- The direct send follows `sendAdImpressionsImmediately` (on by default). Impressions reported on the main thread keep the queue path.
+- Revenue items read the device ID, app version and build once per launch instead of for each item.
+
+### Added
+- EditMode coverage for the direct send: the request's player context, no second queueing, the fallback after a failed send, and the replay after a kill mid-send.
+
 ## [1.19.2] - 2026-12-07
 
 ### Fixed

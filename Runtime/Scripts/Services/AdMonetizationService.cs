@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using UnityEngine;
@@ -16,6 +17,7 @@ namespace LvlUp.Services
         private bool _isInitialized;
         private int _mainThreadId;
         private AdImpressionJournal _journal;
+        private AdImpressionDirectSender _directSender;
 
         private TrackAdImpressionDelegate _trackAdImpressionDelegate;
 
@@ -53,6 +55,15 @@ namespace LvlUp.Services
 #if lvlup_max_enabled
             InitializeMaxIntegration();
 #endif
+        }
+
+        /// <summary>
+        /// Impressions reported off the main thread are then sent at once from that thread, and the revenue
+        /// queue gets only the ones whose send failed.
+        /// </summary>
+        internal void SetDirectSender(AdImpressionDirectSender directSender)
+        {
+            _directSender = directSender;
         }
 
         /// <summary>
@@ -119,6 +130,8 @@ namespace LvlUp.Services
             if (!_isInitialized || !IsMainThread())
                 return;
 
+            ReportDirectlySent();
+
             var pending = _journal.TakeSnapshot();
             if (pending.Count == 0)
                 return;
@@ -161,7 +174,7 @@ namespace LvlUp.Services
             // Resolved here, on the reporting thread, so the placement set for this ad is the one consumed.
             string resolvedPlacement = AdPlacementContext.Shared.Resolve(adFormat, placement, maxPlacement);
 
-            _journal.Append(new PendingAdImpression
+            var impression = new PendingAdImpression
             {
                 adImpressionId = Guid.NewGuid().ToString("N"),
                 timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
@@ -171,7 +184,13 @@ namespace LvlUp.Services
                 adUnitId = adUnitId,
                 placement = resolvedPlacement,
                 creativeId = creativeId
-            });
+            };
+
+            bool isSentDirectly = _directSender != null && !IsMainThread();
+            _journal.Append(impression, isSentDirectly);
+
+            if (isSentDirectly && !_directSender.TrySend(impression, onSent))
+                _journal.Release(impression);
 
             if (revenue > 0)
             {
@@ -179,6 +198,23 @@ namespace LvlUp.Services
             }
 
             DispatchPending();
+
+            void onSent(bool isSent)
+            {
+                if (isSent)
+                    _journal.Acknowledge(new List<PendingAdImpression> { impression });
+                else
+                    _journal.Release(impression);
+            }
+        }
+
+        private void ReportDirectlySent()
+        {
+            if (_directSender == null)
+                return;
+
+            while (_directSender.TryTakeDelivered(out var revenueData))
+                LvlUpEventMonitor.Report(LvlUpTrackedKind.Revenue, revenueData.revenueType, revenueData);
         }
 
         private bool IsMainThread()
